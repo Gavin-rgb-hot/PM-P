@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Project Master V19 (自动记忆+防白屏版)</title>
+    
+    <!-- 1. 使用最稳定的 Staticfile CDN (支持 HTTPS) -->
+    <link href="https://cdn.staticfile.org/twitter-bootstrap/5.3.0/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.staticfile.org/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+
+    <style>
+        :root { --primary-color: #0d6efd; --bg-color: #f4f6f8; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; background-color: var(--bg-color); padding-bottom: 60px; }
+        
+        /* 启动遮罩 (白屏克星) */
+        #loading-mask { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #fff; z-index: 99999; display: flex; flex-direction: column; justify-content: center; align-items: center; transition: opacity 0.3s; }
+        .loader { border: 4px solid #f3f3f3; border-top: 4px solid #0d6efd; border-radius: 50%; width: 45px; height: 45px; animation: spin 1s linear infinite; margin-bottom: 15px; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        
+        /* 错误提示框 */
+        #error-box { display: none; color: #dc3545; text-align: center; max-width: 80%; padding: 20px; background: #fff0f0; border: 1px solid #ffc9c9; border-radius: 8px; margin-top: 20px; }
+
+        [v-cloak] { display: none !important; }
+        .app-container { max-width: 98%; margin: 20px auto; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.05); }
+        .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 1px solid #eee; padding-bottom: 15px; flex-wrap: wrap; gap: 10px; }
+        .status-badge { font-size: 14px; padding: 5px 12px; border-radius: 20px; background: #e7f1ff; color: #0d6efd; border: 1px solid #b6d4fe; display: inline-flex; align-items: center; }
+        
+        /* 视图组件 */
+        .gantt-wrapper { border: 1px solid #dee2e6; border-radius: 6px; background: #fff; display: flex; overflow: hidden; height: 600px; }
+        .gantt-sidebar { width: 300px; border-right: 1px solid #dee2e6; overflow-y: hidden; background: #f8f9fa; flex-shrink: 0; font-size: 14px; }
+        .gantt-main { flex-grow: 1; overflow: auto; position: relative; }
+        .gantt-header { height: 45px; border-bottom: 1px solid #dee2e6; background: #f8f9fa; display: flex; align-items: center; position: sticky; top: 0; z-index: 10; }
+        .gantt-row { height: 40px; border-bottom: 1px solid #f1f1f1; display: flex; align-items: center; position: relative; transition: background 0.2s; }
+        .gantt-row:hover { background-color: #f9f9f9; }
+        .gantt-bar { position: absolute; height: 24px; top: 8px; border-radius: 4px; font-size: 12px; color: #fff; padding: 0 8px; line-height: 24px; cursor: pointer; white-space: nowrap; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.2); z-index: 5; transition: transform 0.1s; }
+        .gantt-bar:hover { transform: scaleY(1.1); z-index: 6; }
+        .gantt-progress-overlay { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(0,0,0,0.2); pointer-events: none; }
+
+        .row-locked { background-color: #fff3cd !important; }
+        .lock-tag { font-size: 12px; color: #856404; font-weight: bold; margin-left: 5px; }
+
+        .tree-indent { display: inline-block; width: 22px; text-align: center; cursor: pointer; color: #adb5bd; }
+        .matrix-grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 40px 1fr 1fr; gap: 15px; height: 650px; }
+        .quadrant { border: 1px solid #eee; border-radius: 8px; padding: 10px; overflow-y: auto; background: #fafafa; }
+        .q1 { border-top: 3px solid #dc3545; } .q2 { border-top: 3px solid #0d6efd; }
+        .q3 { border-top: 3px solid #ffc107; } .q4 { border-top: 3px solid #6c757d; }
+        .task-card { background: white; padding: 10px; border: 1px solid #eee; margin-bottom: 8px; border-radius: 6px; cursor: pointer; transition: transform 0.2s; box-shadow: 0 2px 5px rgba(0,0,0,0.02); }
+        .task-card:hover { transform: translateY(-3px); box-shadow: 0 5px 15px rgba(0,0,0,0.08); }
+
+        .modal-mask { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); backdrop-filter: blur(2px); z-index: 2000; display: flex; justify-content: center; align-items: center; }
+        .modal-panel { background: white; padding: 30px; border-radius: 12px; width: 500px; max-width: 90%; box-shadow: 0 20px 60px rgba(0,0,0,0.3); animation: fadeUp 0.3s; }
+        @keyframes fadeUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+
+<!-- 启动遮罩 + 错误显示 -->
+<div id="loading-mask">
+    <div class="loader"></div>
+    <h5 id="loading-txt">正在初始化系统...</h5>
+    <div id="error-box">
+        <strong>启动失败</strong><br>
+        <span id="error-msg"></span><br>
+        <small>请尝试刷新页面，或更换浏览器 (Chrome/Edge)</small>
+    </div>
+</div>
+
+<div id="app" v-cloak>
+    
+    <!-- 登录/配置弹窗 -->
+    <div v-if="!isLoggedIn" class="modal-mask">
+        <div class="modal-panel">
+            <h4 class="mb-4 text-primary fw-bold"><i class="fas fa-database me-2"></i>项目空间登录 (云端)</h4>
+            
+            <div class="mb-3">
+                <label class="small text-muted">您的昵称</label>
+                <input class="form-control" v-model="loginForm.nickname" placeholder="例如: 老王">
+            </div>
+            <div class="mb-3">
+                <label class="small text-muted">房间号 (Room ID)</label>
+                <input class="form-control" v-model="loginForm.roomId" placeholder="例如: Project2025">
+            </div>
+            <div class="mb-3">
+                <label class="small text-muted">房间密码</label>
+                <input type="password" class="form-control" v-model="loginForm.password" placeholder="输入密码">
+            </div>
+
+            <div class="mb-3">
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="cfg" v-model="showConfig">
+                    <label class="form-check-label small text-muted" for="cfg">配置数据库 Key (自动记忆)</label>
+                </div>
+            </div>
+            
+            <div v-if="showConfig" class="p-3 bg-light rounded mb-3 border">
+                <div class="mb-2">
+                    <label class="small text-muted">App ID</label>
+                    <input class="form-control form-control-sm" v-model="loginForm.appId" placeholder="LeanCloud AppID">
+                </div>
+                <div class="mb-2">
+                    <label class="small text-muted">App Key</label>
+                    <input class="form-control form-control-sm" v-model="loginForm.appKey" placeholder="LeanCloud AppKey">
+                </div>
+            </div>
+
+            <button class="btn btn-primary w-100 py-2" @click="doLogin" :disabled="loading">
+                <span v-if="loading" class="spinner-border spinner-border-sm me-2"></span> 
+                {{ loading ? '连接中...' : '进入房间' }}
+            </button>
+            <div class="text-danger small mt-2 text-center" v-if="errorMsg">{{ errorMsg }}</div>
+        </div>
+    </div>
+
+    <!-- 主界面 -->
+    <div v-else class="app-container">
+        <!-- 顶部工具栏 -->
+        <div class="top-bar">
+            <div class="d-flex align-items-center">
+                <h4 class="m-0 text-primary fw-bold me-3"><i class="fas fa-layer-group me-2"></i>Project Master</h4>
+                <div class="status-badge">
+                    <i class="fas fa-home me-2"></i> {{ loginForm.roomId }}
+                    <span class="border-start mx-2"></span>
+                    <i class="fas fa-user me-2"></i> {{ loginForm.nickname }}
+                </div>
+                <span v-if="isSyncing" class="ms-3 text-warning fw-bold small"><i class="fas fa-sync fa-spin me-1"></i>同步中...</span>
+            </div>
+            
+            <div class="d-flex gap-2 flex-wrap">
+                <button class="btn btn-outline-danger btn-sm" @click="resetLocks" title="强制解锁所有任务">
+                    <i class="fas fa-unlock-alt"></i> 重置锁
+                </button>
+                <button class="btn btn-primary px-4 fw-bold shadow-sm" @click="syncToCloud" :disabled="isSyncing">
+                    <i class="fas fa-cloud-upload-alt me-1"></i> 同步 / 保存
+                </button>
+                <button class="btn btn-outline-secondary" @click="logout" title="退出"><i class="fas fa-sign-out-alt"></i></button>
+                <div class="btn-group ms-2">
+                    <button class="btn btn-success btn-sm" @click="exportJSON">导出</button>
+                    <button class="btn btn-warning btn-sm text-white" @click="exportPPT">PPT</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 视图切换 -->
+        <div class="d-flex justify-content-center mb-4">
+            <div class="btn-group shadow-sm">
+                <button class="btn px-4" :class="view==='list'?'btn-primary':'btn-outline-primary'" @click="view='list'">列表</button>
+                <button class="btn px-4" :class="view==='matrix'?'btn-primary':'btn-outline-primary'" @click="view='matrix'">四象限</button>
+                <button class="btn px-4" :class="view==='gantt'?'btn-primary':'btn-outline-primary'" @click="view='gantt'">甘特图</button>
+            </div>
+        </div>
+
+        <!-- 内容区域 -->
+        <div id="capture-area" class="bg-white p-2">
+            <!-- A. 列表视图 -->
+            <div v-if="view==='list'">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle">
+                        <thead class="table-light">
+                            <tr>
+                                <th width="35%">事项内容</th>
+                                <th width="10%">负责人</th>
+                                <th width="12%">时间</th>
+                                <th width="15%">进度描述</th>
+                                <th width="8%">进度</th>
+                                <th width="5%" class="text-center">重</th>
+                                <th width="5%" class="text-center">急</th>
+                                <th width="10%" class="text-center">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr class="table-active">
+                                <td>
+                                    <div class="input-group input-group-sm">
+                                        <span class="input-group-text border-0 bg-transparent"><i class="fas fa-plus text-muted"></i></span>
+                                        <input class="form-control" v-model="newItem.title" placeholder="输入新事项..." @keyup.enter="addItem(null)">
+                                    </div>
+                                </td>
+                                <td><input class="form-control form-control-sm" v-model="newItem.owner"></td>
+                                <td><input type="date" class="form-control form-control-sm" v-model="newItem.start"></td>
+                                <td><input class="form-control form-control-sm" v-model="newItem.progressDesc"></td>
+                                <td>0%</td>
+                                <td colspan="2"></td>
+                                <td class="text-center"><button class="btn btn-sm btn-primary w-100" @click="addItem(null)">添加</button></td>
+                            </tr>
+                            <tr v-for="t in flatTasks" :key="t.id" :class="{'row-locked': activeLocks[t.id] && activeLocks[t.id] !== loginForm.nickname}">
+                                <td :style="{paddingLeft: (t.level*25+10)+'px'}">
+                                    <div class="d-flex align-items-center">
+                                        <i v-if="t.hasChildren" class="fas tree-indent me-1" :class="t.expanded?'fa-caret-down':'fa-caret-right'" @click="toggleExpand(t)"></i>
+                                        <span v-else class="tree-indent me-1"></span>
+                                        <span :class="{'text-decoration-line-through text-muted': t.completed, 'fw-bold': t.hasChildren}">{{t.title}}</span>
+                                        <span v-if="activeLocks[t.id] && activeLocks[t.id] !== loginForm.nickname" class="lock-tag">
+                                            <i class="fas fa-lock me-1"></i> {{ activeLocks[t.id] }}
+                                        </span>
+                                    </div>
+                                </td>
+                                <td><span class="badge bg-light text-dark border">{{t.owner}}</span></td>
+                                <td><div class="small">{{t.start}}</div><div class="small text-muted">{{t.days}}天</div></td>
+                                <td><div class="small text-muted text-truncate" style="max-width:150px" :title="t.progressDesc">{{t.progressDesc}}</div></td>
+                                <td>
+                                    <div class="progress" style="height:6px"><div class="progress-bar bg-success" :style="{width:t.progress+'%'}"></div></div>
+                                    <div class="small text-center">{{t.progress}}%</div>
+                                </td>
+                                <td class="text-center"><i class="fas fa-star" :class="t.isImportant?'text-warning':'text-black-50 opacity-25'"></i></td>
+                                <td class="text-center"><i class="fas fa-fire" :class="t.isUrgent?'text-danger':'text-black-50 opacity-25'"></i></td>
+                                <td class="text-center">
+                                    <button class="btn btn-sm text-primary p-0 me-2" @click="tryEditItem(t)" :disabled="activeLocks[t.id] && activeLocks[t.id] !== loginForm.nickname">
+                                        <i class="fas" :class="activeLocks[t.id] ? 'fa-lock' : 'fa-edit'"></i>
+                                    </button>
+                                    <button class="btn btn-sm text-success p-0 me-2" @click="addItem(t)" :disabled="t.level>=4"><i class="fas fa-plus-circle"></i></button>
+                                    <button class="btn btn-sm text-danger p-0" @click="delItem(t.id)"><i class="fas fa-trash"></i></button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- B. 四象限 -->
+            <div v-if="view==='matrix'">
+                <div class="matrix-grid">
+                    <div style="grid-column:1" class="text-center fw-bold text-danger bg-danger-subtle rounded py-2">紧急</div>
+                    <div style="grid-column:2" class="text-center fw-bold text-primary bg-primary-subtle rounded py-2">不紧急</div>
+                    <div class="quadrant" :class="'q'+q.i" v-for="q in [{i:1,imp:true,urg:true,t:'重要紧急'},{i:2,imp:true,urg:false,t:'重要不紧急'},{i:3,imp:false,urg:true,t:'不重要紧急'},{i:4,imp:false,urg:false,t:'不重要不紧急'}]">
+                        <div class="small fw-bold mb-2">{{q.t}}</div>
+                        <div v-for="t in getLeafs(q.imp, q.urg)" class="task-card" :class="{'row-locked': activeLocks[t.id] && activeLocks[t.id] !== loginForm.nickname}" @click="tryEditItem(t)">
+                            <div class="fw-bold">{{t.title}} <i v-if="activeLocks[t.id]" class="fas fa-lock text-warning ms-1"></i></div>
+                            <div class="d-flex justify-content-between small text-muted mt-2"><span>{{t.owner}}</span> <span>{{t.progress}}%</span></div>
+                            <div class="progress mt-2" style="height:4px"><div class="progress-bar" :class="'bg-'+(q.i==1?'danger':q.i==2?'primary':q.i==3?'warning':'secondary')" :style="{width:t.progress+'%'}"></div></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- C. 甘特图 -->
+            <div v-if="view==='gantt'">
+                <div class="d-flex align-items-center mb-3">
+                    <span class="me-2 fw-bold text-secondary">时间精度:</span>
+                    <select class="form-select form-select-sm w-auto" v-model="ganttScale">
+                        <option value="day">日</option><option value="week">周</option><option value="month">月</option>
+                    </select>
+                </div>
+                <div class="gantt-wrapper">
+                    <div class="gantt-sidebar">
+                        <div class="gantt-header ps-3 fw-bold text-secondary">任务名称</div>
+                        <div v-for="t in flatTasks" class="gantt-row ps-2" :class="{'row-locked': activeLocks[t.id] && activeLocks[t.id] !== loginForm.nickname}">
+                            <div style="padding-left:{{t.level*15}}px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis" :title="t.title">
+                                <i v-if="t.hasChildren" class="fas small me-1 text-muted" :class="t.expanded?'fa-caret-down':'fa-caret-right'" @click="toggleExpand(t)"></i> 
+                                {{t.title}} 
+                                <span v-if="activeLocks[t.id]" class="text-danger small ms-1"><i class="fas fa-lock"></i></span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="gantt-main">
+                        <div class="gantt-header" :style="{width: ganttWidth+'px'}">
+                            <div v-for="c in ganttCols" class="d-flex align-items-center justify-content-center border-end" :style="{width: colW+'px', flexShrink:0, background: c.isToday?'#e8f0fe':''}">
+                                <small class="text-secondary">{{c.label}}</small>
+                            </div>
+                        </div>
+                        <div v-for="t in flatTasks" class="gantt-row" :style="{width: ganttWidth+'px'}">
+                            <div v-for="c in ganttCols" class="border-end h-100" :style="{width: colW+'px', flexShrink:0}"></div>
+                            <div class="gantt-bar" :style="getBarStyle(t)" @click="tryEditItem(t)" :title="t.progressDesc">
+                                <div class="gantt-progress-overlay" :style="{width: t.progress+'%'}"></div>
+                                <span style="position:relative; z-index:2; text-shadow:0 0 2px rgba(0,0,0,0.5)">{{t.title}}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 编辑弹窗 -->
+    <div v-if="editing" class="modal-mask">
+        <div class="modal-panel">
+            <h5 class="mb-3 border-bottom pb-2">
+                编辑任务 
+                <span class="badge bg-warning text-dark small ms-2"><i class="fas fa-lock me-1"></i>锁定中</span>
+            </h5>
+            <div class="mb-3"><label class="small text-muted">标题</label><input class="form-control" v-model="editing.title"></div>
+            <div class="row mb-3">
+                <div class="col"><label class="small text-muted">负责人</label><input class="form-control" v-model="editing.owner"></div>
+                <div class="col"><label class="small text-muted">开始时间</label><input type="date" class="form-control" v-model="editing.start"></div>
+            </div>
+            <div class="mb-3"><label class="small text-muted">进度描述</label><textarea class="form-control" rows="2" v-model="editing.progressDesc"></textarea></div>
+            <div class="mb-3">
+                <label class="small text-muted d-flex justify-content-between"><span>进度</span> <span class="text-primary fw-bold">{{editing.progress}}%</span></label>
+                <input type="range" class="form-range" v-model.number="editing.progress" min="0" max="100" step="5">
+            </div>
+            
+            <div class="row mb-3 border-top pt-3">
+                <div class="col-6 d-flex align-items-center">
+                    <div class="form-check me-3">
+                        <input class="form-check-input" type="checkbox" id="chkImp" v-model="editing.isImportant">
+                        <label class="form-check-label small" for="chkImp">重要</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="chkUrg" v-model="editing.isUrgent">
+                        <label class="form-check-label small" for="chkUrg">紧急</label>
+                    </div>
+                </div>
+                <div class="col-6">
+                    <div class="input-group input-group-sm">
+                        <span class="input-group-text">天数</span>
+                        <input type="number" class="form-control" v-model.number="editing.days">
+                    </div>
+                </div>
+            </div>
+
+            <div class="text-end">
+                <button class="btn btn-light me-2" @click="cancelEdit">取消</button>
+                <button class="btn btn-primary px-4" @click="saveEdit">确定 (暂存本地)</button>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<!-- 依赖库 -->
+<script src="https://cdn.staticfile.org/vue/3.2.47/vue.global.prod.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leancloud-storage@4.15.0/dist/av-min.js"></script>
+<script src="https://cdn.staticfile.org/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdn.staticfile.org/pptxgenjs/3.12.0/pptxgen.bundle.js"></script>
+
+<script>
+    // 1. 全局错误捕获 (防白屏)
+    window.onerror = function(msg, url, line) {
+        const mask = document.getElementById('loading-mask');
+        const loader = document.querySelector('.loader');
+        const txt = document.getElementById('loading-txt');
+        const errBox = document.getElementById('error-box');
+        const errMsg = document.getElementById('error-msg');
+        
+        if(mask && errBox && errMsg) {
+            mask.style.display = 'flex';
+            if(loader) loader.style.display = 'none';
+            if(txt) txt.style.display = 'none';
+            errBox.style.display = 'block';
+            errMsg.innerText = msg;
+        }
+        return false; 
+    };
+
+    // 检查资源加载情况
+    setTimeout(() => {
+        if(typeof Vue === 'undefined') {
+            window.onerror("资源加载超时：Vue.js 未能加载。请检查网络连接。", "", "");
+        }
+    }, 8000);
+
+    const { createApp, nextTick } = Vue;
+
+    createApp({
+        data() { return {
+            isLoggedIn: false, showConfig: false, loading: false, errorMsg: '',
+            loginForm: { appId: '', appKey: '', roomId: '', password: '', nickname: '' },
+            cloudDataObj: null, cloudLockObj: null,
+            
+            view: 'list', tasks: [], newItem: this.emptyItem(), editing: null, ganttScale: 'day',
+            isSyncing: false, activeLocks: {}, lockLiveQuery: null
+        }},
+        created() {
+            // 2. 自动读取本地配置 (实现记住Key)
+            try {
+                const cfg = localStorage.getItem('pm_v19_config');
+                if(cfg) {
+                    const p = JSON.parse(cfg);
+                    this.loginForm.appId = p.appId || '';
+                    this.loginForm.appKey = p.appKey || '';
+                    this.loginForm.roomId = p.roomId || '';
+                    this.loginForm.nickname = p.nickname || '';
+                    // 自动判断是否需要展开配置项 (如果没key就展开)
+                    if(!p.appId || !p.appKey) this.showConfig = true;
+                } else {
+                    this.showConfig = true; // 第一次默认展开
+                }
+            } catch(e) { console.warn("读取配置失败", e); }
+        },
+        mounted() {
+            // 移除遮罩
+            const mask = document.getElementById('loading-mask');
+            if(mask) {
+                mask.style.opacity = '0';
+                setTimeout(() => mask.style.display = 'none', 300);
+            }
+        },
+        computed: {
+            flatTasks() { const res=[]; const walk=(l,lvl)=>{ l.forEach(t=>{ if(t.expanded===undefined)t.expanded=true; res.push({...t,level:lvl,hasChildren:t.children?.length>0}); if(t.children?.length&&t.expanded)walk(t.children,lvl+1); }); }; walk(this.tasks,0); return res; },
+            colW() { return this.ganttScale==='day'?40:(this.ganttScale==='week'?60:80); },
+            ganttCols() { const cols=[]; let d=new Date(); d.setDate(d.getDate()-5); for(let i=0;i<60;i++){ let l=`${d.getMonth()+1}/${d.getDate()}`; if(this.ganttScale==='month')l=`${d.getMonth()+1}月`; cols.push({date:new Date(d),label:l,isToday:d.toDateString()===new Date().toDateString()}); d.setDate(d.getDate()+(this.ganttScale==='week'?7:(this.ganttScale==='month'?30:1))); } return cols; },
+            ganttWidth() { return this.ganttCols.length*this.colW; }, ganttStart() { return this.ganttCols[0].date; }
+        },
+        methods: {
+            emptyItem() { return { id: Date.now().toString(36)+Math.random().toString(36).substr(2), title:'', owner:'', start: new Date().toISOString().split('T')[0], days:1, progress:0, progressDesc:'', completed:false, isImportant:false, isUrgent:false, children:[], expanded:true }; },
+            
+            async doLogin() {
+                const { appId, appKey, roomId, password, nickname } = this.loginForm;
+                if(!appId || !appKey || !roomId || !password || !nickname) return this.errorMsg = "所有字段都不能为空";
+                this.loading = true; this.errorMsg = "";
+
+                try {
+                    if(!AV.applicationId) AV.init({ appId, appKey, serverURLs: "https://leancloud.cn" });
+
+                    const qData = new AV.Query('ProjectRoom'); qData.equalTo('roomId', roomId); let dataRes = await qData.first();
+                    const qLock = new AV.Query('ProjectLocks'); qLock.equalTo('roomId', roomId); let lockRes = await qLock.first();
+
+                    if (!dataRes) {
+                        const Room = AV.Object.extend('ProjectRoom'); dataRes = new Room();
+                        dataRes.set('roomId', roomId); dataRes.set('password', password); dataRes.set('tasks', []); await dataRes.save();
+                        const Lock = AV.Object.extend('ProjectLocks'); lockRes = new Lock();
+                        lockRes.set('roomId', roomId); lockRes.set('locks', {}); await lockRes.save();
+                    } else if (dataRes.get('password') !== password) {
+                        this.loading = false; return this.errorMsg = "密码错误";
+                    }
+                    if (!lockRes) { const Lock = AV.Object.extend('ProjectLocks'); lockRes = new Lock(); lockRes.set('roomId', roomId); lockRes.set('locks', {}); await lockRes.save(); }
+
+                    this.cloudDataObj = dataRes; this.cloudLockObj = lockRes;
+                    this.tasks = dataRes.get('tasks') || []; this.activeLocks = lockRes.get('locks') || {};
+                    this.finishLogin();
+                } catch (err) { console.error(err); this.errorMsg = "连接失败: " + (err.code===401?"Key无效":err.message); this.loading = false; }
+            },
+
+            finishLogin() {
+                // 保存配置到本地 (Key和房间信息)
+                const cfg = { ...this.loginForm }; delete cfg.password;
+                localStorage.setItem('pm_v19_config', JSON.stringify(cfg));
+                this.isLoggedIn = true; this.loading = false; this.setupLiveQuery();
+            },
+
+            setupLiveQuery() {
+                const qLock = new AV.Query('ProjectLocks'); qLock.equalTo('objectId', this.cloudLockObj.id);
+                qLock.subscribe().then(sub => { this.lockLiveQuery = sub; sub.on('update', obj => { this.activeLocks = obj.get('locks') || {}; }); });
+                const qData = new AV.Query('ProjectRoom'); qData.equalTo('objectId', this.cloudDataObj.id);
+                qData.subscribe().then(sub => { sub.on('update', obj => { console.log('Sync'); this.tasks = obj.get('tasks'); }); });
+            },
+
+            async tryEditItem(t) {
+                if (this.activeLocks[t.id] && this.activeLocks[t.id] !== this.loginForm.nickname) { alert(`无法编辑：${this.activeLocks[t.id]} 正在编辑！`); return; }
+                const newLocks = { ...this.activeLocks, [t.id]: this.loginForm.nickname }; this.activeLocks = newLocks;
+                this.cloudLockObj.set('locks', newLocks);
+                try { await this.cloudLockObj.save(); this.editing = JSON.parse(JSON.stringify(t)); } catch(e) { alert("锁定失败"); delete this.activeLocks[t.id]; }
+            },
+
+            async releaseLock(taskId) {
+                if(!taskId) return; const newLocks = { ...this.activeLocks }; delete newLocks[taskId]; this.activeLocks = newLocks;
+                this.cloudLockObj.set('locks', newLocks); await this.cloudLockObj.save().catch(e => console.warn("解锁失败", e));
+            },
+
+            async resetLocks() {
+                if(confirm("确定强制重置所有锁？")) { this.activeLocks = {}; this.cloudLockObj.set('locks', {}); await this.cloudLockObj.save(); }
+            },
+
+            cancelEdit() { if(this.editing) this.releaseLock(this.editing.id); this.editing = null; },
+            saveEdit() {
+                const update = (list) => {
+                    for(let i=0; i<list.length; i++) {
+                        if(list[i].id === this.editing.id) { Object.assign(list[i], this.editing); return true; }
+                        if(list[i].children) if(update(list[i].children)) return true;
+                    }
+                };
+                update(this.tasks); this.releaseLock(this.editing.id); this.editing = null;
+            },
+
+            async syncToCloud() {
+                if(!this.cloudDataObj) return; this.isSyncing = true;
+                this.cloudDataObj.set('tasks', JSON.parse(JSON.stringify(this.tasks)));
+                try { await this.cloudDataObj.save(); setTimeout(() => this.isSyncing = false, 500); } catch(err) { alert("保存失败: " + err.message); this.isSyncing = false; }
+            },
+
+            logout() { if(this.lockLiveQuery) this.lockLiveQuery.unsubscribe(); this.isLoggedIn = false; location.reload(); },
+            addItem(p) { const i={...this.emptyItem(), id:Date.now().toString(36)+Math.random().toString(36).substr(2)}; if(p){if(!p.children)p.children=[];p.children.push(i);p.expanded=true;}else{if(!this.newItem.title)return alert("标题不能为空");Object.assign(i,this.newItem);this.tasks.push(i);this.newItem=this.emptyItem();} },
+            delItem(id) { if(this.activeLocks[id]) return alert("此项被锁定，无法删除"); if(!confirm("确认删除？"))return; const del=(l)=>{const i=l.findIndex(x=>x.id===id);if(i>-1){l.splice(i,1);return true;}for(const t of l)if(t.children&&del(t.children))return true;}; del(this.tasks); },
+            toggleExpand(t) { const x=this.findItem(this.tasks,t.id);if(x)x.expanded=!x.expanded; }, toggleBool(t,k) { const x=this.findItem(this.tasks,t.id);if(x)x[k]=!x[k]; },
+            findItem(l,id) { for(const t of l){if(t.id===id)return t;if(t.children){const f=this.findItem(t.children,id);if(f)return f;}} },
+            getLeafs(imp,urg) { const r=[]; const w=(l)=>l.forEach(t=>{if((!t.children?.length)&&!t.completed&&t.isImportant===imp&&t.isUrgent===urg)r.push(t);if(t.children)w(t.children);}); w(this.tasks); return r; },
+            getBarStyle(t) { let d=(new Date(t.start)-this.ganttStart)/86400000; let f=1; if(this.ganttScale==='week'){d/=7;f=1/7;} if(this.ganttScale==='month'){d/=30;f=1/30;} let l=d*this.colW; let w=t.days*f*this.colW; let bg='#6c757d'; if(t.isImportant)bg='#0d6efd'; if(t.isUrgent)bg='#ffc107'; if(t.isImportant&&t.isUrgent)bg='#dc3545'; return {left:l+'px',width:Math.max(w,10)+'px',backgroundColor:bg}; },
+            exportJSON() { const b=new Blob([JSON.stringify(this.tasks)],{type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='project.json'; a.click(); },
+            exportPPT() { html2canvas(document.getElementById('capture-area')).then(c=>{ const p=new PptxGenJS(); const s=p.addSlide(); s.addImage({data:c.toDataURL(),x:0.5,y:0.5,w:9,h:5}); p.writeFile({fileName:'Project.pptx'}); }); }
+        }
+    }).mount('#app');
+</script>
+</body>
+</html>
